@@ -150,6 +150,8 @@ Secure DevOps
 This improves diversification and reduces thematic concentration.
 
 Strategy Performance
+
+**Historical illustrations only.** The checked-in charts and tables predate the corrected risk-controlled allocation. Re-run notebook 04 from `notebooks/` to regenerate them; run `python -m unittest discover -s tests -v` from the repository root for offline allocation checks. The risk-controlled variant caps each position at 25%, models any unallocated balance as zero-return cash, and retains all signal months for turnover and costs. The optimization and baseline variants are separate and are not revised here. The existing 21-trading-session target, walk-forward label-availability assumptions, and benchmark timing have not been revalidated; do not treat the legacy charts as evidence of deployable alpha.
 Baseline Strategy vs Benchmarks
 ![Baseline vs Benchmarks](outputs/charts/baseline_vs_benchmarks.png)
 
