@@ -1,245 +1,35 @@
-Cybersecurity Quant Equity Research Platform
-Overview
+# Cybersecurity Quant Equity Research
 
-This project develops a quantitative research platform to study machine learning–driven alpha signals within the cybersecurity equity sector.
+This is an educational walk-forward study of whether price momentum, volatility and trading activity can rank a fixed cybersecurity-related equity universe. The maintained pipeline uses the checked-in daily price snapshot and **does not require a market-data API**.
 
-The research investigates whether cross-sectional signals derived from price momentum, volatility, and trading activity can predict forward one-month stock returns.
+## Reproduce the study
 
-The platform replicates a simplified buy-side quantitative research workflow, including:
+From the repository root, with Python 3.12:
 
-Data pipeline construction
+```bash
+python -m pip install -r requirements-research.txt
+python notebooks/offline_backtest.py --output-dir outputs/validated
+python -m unittest discover -s tests -v
+```
 
-Factor engineering
+Input: `data/processed/prices_clean.csv`, a historical Yahoo Finance snapshot ending December 31, 2025. The pipeline uses observed trading sessions, does not fill missing prices, and targets adjusted-close returns between consecutive observed month-ends. For each signal date, scaling and ElasticNet are fitted over the preceding 24 calendar months using only labels that ended **strictly before** that signal date. Candidate ranking does not use future returns. A signal period is excluded from the reported returns if the next month-end return is missing for any eligible candidate.
 
-Machine learning signal generation
+The study compares an equally weighted top-five portfolio, a risk-controlled variant with a hard 25% cap and a 20-basis-point charge per dollar of absolute change in target equity weights (a turnover proxy that does not model weight drift), and an equally weighted same-universe reference. Cash in the risk-controlled variant earns zero. The top-five and universe reference are gross of costs. The reference is not an ETF or a market benchmark.
 
-Portfolio construction
+## Checked-in results
 
-Transaction cost modeling
+The reproducible run covers 65 realized month-end periods, from the July 2020 signal through December 2025 realized returns. See [monthly returns and timing](outputs/validated/monthly_returns.csv) and [performance summary](outputs/validated/performance_summary.csv).
 
-Benchmark comparison
+| Portfolio | Annualized compound return | Maximum drawdown |
+|---|---:|---:|
+| Top five, gross | 4.74% | -67.71% |
+| Risk-controlled, net of modeled costs | 1.72% | -44.19% |
+| Equal-weight universe, gross | 13.95% | -40.92% |
 
-Alpha diagnostics
+In this snapshot, neither signal portfolio beat the same-universe reference. This is a close-to-close research illustration, not a trade-ready simulation: features use the signal close, same-close execution is assumed, the universe is a fixed retrospective selection rather than point-in-time membership, and the cost model does not model slippage, lending or delistings. An out-of-sample period here is separate from model fitting, not evidence that the research design was chosen before the sample.
 
-The goal is to simulate a sector-focused systematic equity strategy research process.
+## Historical notebooks and artifacts
 
-Research Workflow
+The original four notebooks and their historical processed files, plots and tables remain available for reference. Notebooks 02–04 use earlier target and benchmark conventions; results under `outputs/charts/` and `outputs/tables/` are not validated by the maintained run. For new results use the CLI and `outputs/validated/`. The original Yahoo refresh and ETF, long-short and optimized comparisons are outside the scope of this offline evaluation.
 
-The research pipeline follows a typical quantitative investment workflow.
-
-Data Collection
-      ↓
-Feature Engineering
-      ↓
-Machine Learning Alpha Signal
-      ↓
-Portfolio Construction
-      ↓
-Backtesting & Diagnostics
-
-Implemented notebooks:
-
-notebooks/
-
-01_data_download_and_cleaning.ipynb
-02_factor_engineering.ipynb
-03_ml_stock_selection.ipynb
-04_strategy_backtest.ipynb
-Data Pipeline
-
-The research universe consists of publicly traded cybersecurity companies, including:
-
-CRWD
-PANW
-FTNT
-ZS
-OKTA
-CYBR
-NET
-TENB
-AKAM
-SNPS
-
-Data source:
-
-Yahoo Finance API
-
-Data preprocessing includes:
-
-missing data handling
-
-liquidity filtering
-
-monthly resampling
-
-forward return calculation
-
-Processed datasets are stored in:
-
-data/processed/
-Feature Engineering
-
-Several predictive signals were constructed.
-
-Momentum
-mom_1m
-mom_3m
-mom_6m
-Volatility
-vol_1m
-vol_3m
-vol_6m
-Liquidity
-volume_ratio
-
-Target variable:
-
-fwd_ret_1m
-
-These features serve as inputs for the machine learning model.
-
-Machine Learning Alpha Signal
-
-A regression model predicts forward one-month returns.
-
-Training procedure:
-
-walk-forward training
-rolling historical window
-monthly cross-sectional prediction
-
-Predicted values are interpreted as alpha scores used for portfolio construction.
-
-Portfolio Construction
-
-Multiple portfolio construction approaches were evaluated.
-
-Baseline Strategy
-Long-only
-Top-N predicted stocks
-Equal-weight allocation
-Risk-Controlled Portfolio
-
-Enhancements include:
-
-volatility filtering
-position caps
-transaction cost modeling
-
-This reduces portfolio concentration risk.
-
-Mean-Variance Optimized Portfolio
-
-Portfolio weights are computed using:
-
-expected return = ML prediction
-covariance matrix = historical returns
-
-with constraints to avoid extreme allocations.
-
-Subtheme-Neutral Portfolio
-
-Exposure is balanced across cybersecurity subthemes such as:
-
-Endpoint Security
-Identity Security
-Cloud Security
-Network Security
-Secure DevOps
-
-This improves diversification and reduces thematic concentration.
-
-Strategy Performance
-Baseline Strategy vs Benchmarks
-![Baseline vs Benchmarks](outputs/charts/baseline_vs_benchmarks.png)
-
-Benchmarks include:
-
-SPY  – S&P 500 ETF
-CIBR – Cybersecurity ETF
-HACK – Cybersecurity ETF
-Risk-Controlled Strategy vs Benchmarks
-![Risk Controlled Strategy](outputs/charts/risk_controlled_vs_benchmarks.png)
-Risk-controlled portfolios reduce drawdowns but typically produce lower returns.
-
-Strategy Diagnostics
-Top-K Sensitivity Analysis
-![Top K Sensitivity](outputs/charts/topk_sensitivity.png)
-Alpha is concentrated among highest-ranked securities, with the Top-3 portfolio outperforming broader selections.
-
-Long-Only vs Long-Short
-![Long Only vs Long Short](outputs/charts/long_only_vs_long_short.png)
-The signal demonstrates stronger ability to identify outperformers than underperformers.
-
-Long-Short Portfolio
-![Long Short Strategy](outputs/charts/long_short_strategy.png)
-Market-neutral strategies show limited performance due to the small universe size.
-
-Rolling 12-Month Sharpe Ratio
-![Rolling Sharpe](outputs/charts/rolling_12m_sharpe.png)
-Rolling Sharpe analysis highlights performance variation across market regimes.
-
-Signal Evaluation
-
-Signal quality is evaluated using the Information Coefficient (IC):
-
-IC = corr(predicted_return , future_return)
-
-Diagnostics include:
-
-IC time series
-
-IC distribution
-
-Rank IC
-
-IC t-statistic
-
-These metrics measure the statistical strength of the predictive signal.
-
-Key Findings
-
-Research results suggest:
-
-Alpha is strongest among top-ranked securities.
-
-Long-only strategies outperform long-short portfolios.
-
-Subtheme diversification improves risk control.
-
-Signal strength is modest due to the relatively small sector universe.
-
-Repository Structure
-data/
-│
-├─ raw/
-├─ processed/
-└─ external/
-
-notebooks/
-│
-├─ 01_data_download_and_cleaning.ipynb
-├─ 02_factor_engineering.ipynb
-├─ 03_ml_stock_selection.ipynb
-└─ 04_strategy_backtest.ipynb
-
-outputs/
-│
-├─ charts/
-└─ tables/
-Technologies Used
-Python
-Pandas
-NumPy
-Scikit-learn
-Matplotlib
-SciPy
-Jupyter Notebook
-Disclaimer
-
-This project is for educational and research purposes only and does not constitute investment advice.
-
-Author
-Charlie Nie
-Quantitative Research Project
-Cybersecurity Sector Alpha Study
+Educational research only, not investment advice.
