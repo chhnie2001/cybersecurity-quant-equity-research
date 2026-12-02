@@ -1,0 +1,4 @@
+portfolio,months,cagr,annualized_volatility,sharpe_zero_cash_rate,max_drawdown
+top5_return,65,0.04740864,0.32740446,0.30598616,-0.67709395
+risk_net_return,65,0.01723163,0.25858816,0.19295884,-0.44187154
+universe_return,65,0.13953011,0.25405498,0.63865290,-0.40915794
