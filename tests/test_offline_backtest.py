@@ -1,5 +1,7 @@
 """Timing and numerical regression tests for the maintained offline backtest."""
+import subprocess
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -8,7 +10,7 @@ import pandas as pd
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "notebooks"))
-from offline_backtest import FEATURES, metrics, modeling_panel, run, walk_forward
+from offline_backtest import FEATURES, metrics, modeling_panel, run, validated_bars, walk_forward
 
 
 class OfflineBacktestTests(unittest.TestCase):
@@ -31,6 +33,59 @@ class OfflineBacktestTests(unittest.TestCase):
         result = modeling_panel(bars)
         self.assertTrue(result.query("ticker == 'A'").target.isna().all())
         self.assertAlmostEqual(result.query("ticker == 'B'").target.iloc[0], 0.20)
+
+    def test_rejects_invalid_supplied_bar_values(self):
+        base = {"date": ["2025-12-31"], "ticker": ["ZS"], "adj_close": [225.0], "volume": [1000]}
+        cases = {
+            "adj_close": [-1, 0, np.inf, "invalid", True],
+            "volume": [-1, -np.inf, "invalid", False],
+        }
+        for column, values in cases.items():
+            for value in values:
+                with self.subTest(column=column, value=value):
+                    bars = pd.DataFrame(base | {column: [value]})
+                    with self.assertRaisesRegex(
+                        ValueError, rf"Invalid {column} for ZS on 2025-12-31"
+                    ):
+                        modeling_panel(bars)
+
+    def test_missing_observations_and_zero_volume_are_valid(self):
+        bars = pd.DataFrame({
+            "date": ["2025-11-28", "2025-12-31"], "ticker": ["ZS", "ZS"],
+            "adj_close": ["225.0", None], "volume": [0.0, np.nan],
+        })
+        cleaned = validated_bars(bars)
+        self.assertEqual(cleaned.adj_close.iloc[0], 225.0)
+        self.assertTrue(pd.isna(cleaned.adj_close.iloc[1]))
+        self.assertEqual(cleaned.volume.iloc[0], 0.0)
+        self.assertTrue(pd.isna(cleaned.volume.iloc[1]))
+        self.assertTrue(modeling_panel(bars).target.isna().all())
+
+    def test_reports_missing_required_column(self):
+        with self.assertRaisesRegex(ValueError, "Missing price columns: volume"):
+            modeling_panel(pd.DataFrame(columns=["date", "ticker", "adj_close"]))
+
+    def test_cli_preserves_reports_on_an_invalid_price(self):
+        with tempfile.TemporaryDirectory() as temp:
+            folder = Path(temp)
+            prices = folder / "prices.csv"
+            prices.write_text("date,ticker,adj_close,volume\n2025-12-31,ZS,-1,1000\n")
+            output = folder / "report"
+            output.mkdir()
+            for name in ("monthly_returns.csv", "performance_summary.csv"):
+                (output / name).write_bytes(b"previous report\n")
+            result = subprocess.run(
+                [sys.executable, str(ROOT / "notebooks/offline_backtest.py"),
+                 "--prices", str(prices), "--output-dir", str(output)],
+                capture_output=True, text=True, timeout=30,
+            )
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("Invalid adj_close for ZS on 2025-12-31", result.stderr)
+            self.assertEqual(
+                {file.name: file.read_bytes() for file in output.iterdir()},
+                {"monthly_returns.csv": b"previous report\n",
+                 "performance_summary.csv": b"previous report\n"},
+            )
 
     def test_same_close_label_never_enters_earlier_fit(self):
         dates = pd.date_range("2020-01-31", periods=5, freq="ME")

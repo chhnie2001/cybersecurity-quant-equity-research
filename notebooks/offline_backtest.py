@@ -15,16 +15,41 @@ FEATURES = ["mom_1m", "mom_3m", "mom_6m", "vol_1m", "vol_3m", "vol_6m", "volume_
 PORTFOLIOS = ["top5_return", "risk_net_return", "universe_return"]
 
 
-def modeling_panel(prices):
-    """Use a common observed session grid; never fill prices across absent bars."""
-    data = prices[["date", "ticker", "adj_close", "volume"]].copy()
+def validated_bars(prices):
+    """Keep genuinely missing observations, but reject malformed supplied values."""
+    columns = ["date", "ticker", "adj_close", "volume"]
+    missing = [column for column in columns if column not in prices.columns]
+    if missing:
+        raise ValueError(f"Missing price columns: {', '.join(missing)}")
+    data = prices[columns].copy()
     data["date"] = pd.to_datetime(data["date"], errors="raise")
     if data[["date", "ticker"]].isna().any().any() or data.duplicated(["date", "ticker"]).any():
         raise ValueError("Dates and tickers must be non-null and unique as pairs")
+
+    for column, positive in [("adj_close", True), ("volume", False)]:
+        raw = data[column]
+        numeric = pd.to_numeric(raw, errors="coerce")
+        valid = np.isfinite(numeric) & (numeric.gt(0) if positive else numeric.ge(0))
+        # Pandas converts booleans to 0/1 in mixed columns.
+        if pd.api.types.is_bool_dtype(raw) or not pd.api.types.is_numeric_dtype(raw):
+            valid &= ~raw.map(lambda value: isinstance(value, (bool, np.bool_)))
+        invalid = raw.notna() & ~valid
+        if invalid.any():
+            row = data.loc[invalid].iloc[0]
+            rule = "positive" if positive else "nonnegative"
+            raise ValueError(
+                f"Invalid {column} for {row['ticker']} on {row['date'].date()}: "
+                f"expected a finite {rule} number or a missing observation"
+            )
+        data[column] = numeric
+    return data
+
+
+def modeling_panel(prices):
+    """Use a common observed session grid; never fill prices across absent bars."""
+    data = validated_bars(prices)
     close = data.pivot(index="date", columns="ticker", values="adj_close").sort_index()
     volume = data.pivot(index="date", columns="ticker", values="volume").reindex_like(close)
-    close = close.where(np.isfinite(close) & (close > 0))
-    volume = volume.where(np.isfinite(volume) & (volume >= 0))
     returns = close.pct_change(fill_method=None)
     month_ends = pd.Series(close.index, index=close.index.to_period("M")).groupby(level=0).last()
     ends = pd.DatetimeIndex(month_ends)
