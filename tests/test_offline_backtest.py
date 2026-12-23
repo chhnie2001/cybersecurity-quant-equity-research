@@ -10,7 +10,7 @@ import pandas as pd
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "notebooks"))
-from offline_backtest import FEATURES, metrics, modeling_panel, run, validated_bars, walk_forward
+from offline_backtest import FEATURES, metrics, modeling_panel, read_price_snapshot, run, validated_bars, walk_forward
 
 
 class OfflineBacktestTests(unittest.TestCase):
@@ -87,6 +87,83 @@ class OfflineBacktestTests(unittest.TestCase):
                  "performance_summary.csv": b"previous report\n"},
             )
 
+    def test_csv_recognizes_empty_placeholder_bars_and_missing_volume(self):
+        with tempfile.TemporaryDirectory() as temp:
+            prices = Path(temp) / "prices.csv"
+            prices.write_text(
+                "date,ticker,open,close,adj_close,volume\n"
+                "2025-11-27,ZS,,,,\n"
+                "2025-11-28,ZS,223,225,225,\n"
+                "2025-12-31,ZS,225,230,230,0\n"
+            )
+            bars = read_price_snapshot(prices)
+            self.assertTrue(pd.isna(bars.adj_close.iloc[0]))
+            self.assertTrue(pd.isna(bars.volume.iloc[0]))
+            self.assertEqual(bars.adj_close.iloc[1], 225.0)
+            self.assertTrue(pd.isna(bars.volume.iloc[1]))
+            self.assertEqual(bars.volume.iloc[2], 0.0)
+
+    def test_csv_rejects_hidden_na_tokens_and_partially_missing_bars(self):
+        cases = (
+            ("NaN", "1000", "", "adj_close"),
+            ("NULL", "1000", "", "adj_close"),
+            ("N/A", "1000", "", "adj_close"),
+            ("", "1000", "", "adj_close"),
+            ("", "", "225", "adj_close"),
+            ("225", "NaN", "", "volume"),
+            ("225", "NULL", "", "volume"),
+            ("225", "N/A", "", "volume"),
+        )
+        with tempfile.TemporaryDirectory() as temp:
+            prices = Path(temp) / "prices.csv"
+            for adj_close, volume, close, field in cases:
+                with self.subTest(adj_close=adj_close, volume=volume, close=close):
+                    prices.write_text(
+                        "date,ticker,close,adj_close,volume\n"
+                        f"2025-12-31,ZS,{close},{adj_close},{volume}\n"
+                    )
+                    with self.assertRaisesRegex(
+                        ValueError, rf"Invalid {field} for ZS on 2025-12-31"
+                    ):
+                        read_price_snapshot(prices)
+
+    def test_csv_does_not_relax_date_or_ticker_validation(self):
+        with tempfile.TemporaryDirectory() as temp:
+            prices = Path(temp) / "prices.csv"
+            for row in ("2025-12-31,NA,225,1000", ",ZS,225,1000"):
+                with self.subTest(row=row):
+                    prices.write_text("date,ticker,adj_close,volume\n" + row + "\n")
+                    with self.assertRaisesRegex(ValueError, "Dates and tickers must be non-null"):
+                        read_price_snapshot(prices)
+
+    def test_cli_rejects_hidden_na_tokens_before_replacing_existing_reports(self):
+        with tempfile.TemporaryDirectory() as temp:
+            folder = Path(temp)
+            prices = folder / "prices.csv"
+            output = folder / "report"
+            output.mkdir()
+            before = {"monthly_returns.csv": b"previous monthly report\n",
+                      "performance_summary.csv": b"previous summary\n"}
+            for name, content in before.items():
+                (output / name).write_bytes(content)
+            original_mtimes = {file.name: file.stat().st_mtime_ns for file in output.iterdir()}
+            for token in ("", "NaN", "NULL", "N/A"):
+                with self.subTest(token=token):
+                    prices.write_text(
+                        "date,ticker,adj_close,volume\n"
+                        f"2025-12-31,ZS,{token},993700\n"
+                    )
+                    result = subprocess.run(
+                        [sys.executable, str(ROOT / "notebooks/offline_backtest.py"),
+                         "--prices", str(prices), "--output-dir", str(output)],
+                        capture_output=True, text=True, timeout=30,
+                    )
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertIn("Invalid adj_close for ZS on 2025-12-31", result.stderr)
+                    self.assertEqual({file.name: file.read_bytes() for file in output.iterdir()}, before)
+                    self.assertEqual({file.name: file.stat().st_mtime_ns for file in output.iterdir()},
+                                     original_mtimes)
+
     def test_same_close_label_never_enters_earlier_fit(self):
         dates = pd.date_range("2020-01-31", periods=5, freq="ME")
         panel = pd.DataFrame({
@@ -103,7 +180,7 @@ class OfflineBacktestTests(unittest.TestCase):
         self.assertTrue((first.latest_training_label_end < first.date).all())
 
     def test_snapshot_regression(self):
-        result = run(pd.read_csv(ROOT / "data/processed/prices_clean.csv"))
+        result = run(read_price_snapshot(ROOT / "data/processed/prices_clean.csv"))
         self.assertEqual(len(result), 65)
         self.assertEqual(result.signal_date.iloc[0], pd.Timestamp("2020-07-31"))
         self.assertEqual(result.return_end_date.iloc[-1], pd.Timestamp("2025-12-31"))

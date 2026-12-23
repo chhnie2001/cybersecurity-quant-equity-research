@@ -45,6 +45,33 @@ def validated_bars(prices):
     return data
 
 
+def read_price_snapshot(path):
+    """Preserve explicit bad CSV tokens instead of silently parsing them as missing."""
+    # Only empty CSV fields mean missing observations.  In particular, pandas'
+    # default NA aliases would otherwise hide supplied values such as "NaN"
+    # and "NULL" from validated_bars().
+    def parse_supplied_value(value):
+        return None if value == "" else value
+
+    prices = pd.read_csv(path, converters={
+        column: parse_supplied_value for column in ("adj_close", "volume")
+    })
+    data = validated_bars(prices)
+    # A genuinely absent bar may be an absent row or an empty placeholder
+    # (as in the checked-in snapshot before a ticker's first trading session).
+    # It cannot contain a volume or another observed price but no adjusted close.
+    observed = [column for column in ("open", "high", "low", "close", "volume")
+                if column in prices.columns]
+    incomplete = data["adj_close"].isna() & prices[observed].notna().any(axis=1)
+    if incomplete.any():
+        row = data.loc[incomplete].iloc[0]
+        raise ValueError(
+            f"Invalid adj_close for {row['ticker']} on {row['date'].date()}: "
+            "missing adjusted close in an otherwise observed bar"
+        )
+    return data
+
+
 def modeling_panel(prices):
     """Use a common observed session grid; never fill prices across absent bars."""
     data = validated_bars(prices)
@@ -154,7 +181,7 @@ def main():
     parser.add_argument("--prices", type=Path, default=ROOT / "data/processed/prices_clean.csv")
     parser.add_argument("--output-dir", type=Path, default=ROOT / "outputs/validated")
     args = parser.parse_args()
-    monthly = run(pd.read_csv(args.prices))
+    monthly = run(read_price_snapshot(args.prices))
     summary = metrics(monthly)
     args.output_dir.mkdir(parents=True, exist_ok=True)
     monthly.to_csv(args.output_dir / "monthly_returns.csv", index=False, float_format="%.8f")
