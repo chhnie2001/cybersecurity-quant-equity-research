@@ -76,6 +76,12 @@ def modeling_panel(prices):
     """Use a common observed session grid; never fill prices across absent bars."""
     data = validated_bars(prices)
     close = data.pivot(index="date", columns="ticker", values="adj_close").sort_index()
+    # A date with no observed adjusted close is not a trading session in
+    # this snapshot. Empty placeholders must not change session lags or
+    # become month-ends. Keep missing closes on dates other tickers traded.
+    close = close.dropna(how="all")
+    if close.empty:
+        raise ValueError("No observed adjusted closes in the price snapshot")
     volume = data.pivot(index="date", columns="ticker", values="volume").reindex_like(close)
     returns = close.pct_change(fill_method=None)
     month_ends = pd.Series(close.index, index=close.index.to_period("M")).groupby(level=0).last()
