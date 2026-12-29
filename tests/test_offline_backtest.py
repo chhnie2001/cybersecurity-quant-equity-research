@@ -24,6 +24,74 @@ class OfflineBacktestTests(unittest.TestCase):
         self.assertTrue(result.target.iloc[1:].isna().all())
         self.assertTrue(result.target_end.iloc[1:].isna().all())
 
+    def test_empty_month_end_placeholder_does_not_erase_returns(self):
+        dates = pd.to_datetime(["2025-12-31", "2026-01-30", "2026-02-27"])
+        bars = pd.DataFrame({
+            "date": dates, "ticker": "A", "adj_close": [100, 110, 121], "volume": 1000,
+        })
+        placeholder = pd.DataFrame({
+            "date": [pd.Timestamp("2026-01-31")], "ticker": ["A"],
+            "adj_close": [np.nan], "volume": [np.nan],
+        })
+        result = modeling_panel(pd.concat([bars, placeholder], ignore_index=True))
+        self.assertEqual(result.date.tolist(), list(dates))
+        np.testing.assert_allclose(result.target.iloc[:2], [.1, .1])
+        self.assertEqual(result.target_end.iloc[:2].tolist(), list(dates[1:]))
+        pd.testing.assert_frame_equal(result, modeling_panel(bars))
+
+    def test_empty_csv_dates_do_not_change_session_features_or_volume(self):
+        dates = pd.bdate_range("2025-01-01", "2025-11-28")
+        bars = pd.DataFrame({
+            "date": [*dates, *dates], "ticker": ["A"] * len(dates) + ["B"] * len(dates),
+            "adj_close": np.r_[100 + np.arange(len(dates)), 70 + 2 * np.arange(len(dates))],
+            "volume": np.r_[1000 + np.arange(len(dates)), 2000 + 3 * np.arange(len(dates))],
+        })
+        # Empty Saturday and Sunday, one inside a month and one at its end.
+        blank_dates = pd.to_datetime(["2025-06-14", "2025-11-30"])
+        placeholders = pd.DataFrame({
+            "date": [*blank_dates, *blank_dates], "ticker": ["A", "A", "B", "B"],
+            "adj_close": np.nan, "volume": np.nan,
+        })
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp) / "prices.csv"
+            pd.concat([bars, placeholders], ignore_index=True).to_csv(path, index=False)
+            result = modeling_panel(read_price_snapshot(path))
+        expected = modeling_panel(bars)
+        self.assertTrue(expected[FEATURES].notna().all(axis=1).any())
+        pd.testing.assert_frame_equal(result, expected)
+
+    def test_all_empty_month_does_not_bridge_nonconsecutive_months(self):
+        bars = pd.DataFrame({
+            "date": ["2025-01-31", "2025-02-28", "2025-03-31", "2025-04-30"],
+            "ticker": "A", "adj_close": [100, np.nan, 120, 132],
+            "volume": [1000, np.nan, 1000, 1000],
+        })
+        result = modeling_panel(bars)
+        self.assertEqual(result.date.tolist(), list(pd.to_datetime(
+            ["2025-01-31", "2025-03-31", "2025-04-30"]
+        )))
+        self.assertTrue(pd.isna(result.target.iloc[0]))
+        self.assertTrue(pd.isna(result.target_end.iloc[0]))
+        self.assertAlmostEqual(result.target.iloc[1], .1)
+
+    def test_empty_grid_has_clear_validation_error(self):
+        bars = pd.DataFrame({
+            "date": ["2025-12-31"], "ticker": ["A"],
+            "adj_close": [np.nan], "volume": [np.nan],
+        })
+        for data in (bars, bars.iloc[:0]):
+            with self.subTest(rows=len(data)):
+                with self.assertRaisesRegex(ValueError, "No observed adjusted closes"):
+                    modeling_panel(data)
+
+    def test_bad_supplied_value_on_blank_date_is_not_discarded(self):
+        bars = pd.DataFrame({
+            "date": ["2026-01-30", "2026-01-31"], "ticker": ["A", "A"],
+            "adj_close": [110, np.nan], "volume": [1000, -1],
+        })
+        with self.assertRaisesRegex(ValueError, "Invalid volume for A on 2026-01-31"):
+            modeling_panel(bars)
+
     def test_missing_close_is_not_forward_filled(self):
         dates = pd.to_datetime(["2023-01-31", "2023-02-27", "2023-02-28"])
         bars = pd.DataFrame({
@@ -178,6 +246,20 @@ class OfflineBacktestTests(unittest.TestCase):
         self.assertEqual(first.latest_training_label_end.iloc[0], dates[2])
         self.assertAlmostEqual(first.prediction.iloc[0], second.prediction.iloc[0])
         self.assertTrue((first.latest_training_label_end < first.date).all())
+
+    def test_full_snapshot_ignores_added_empty_month_end(self):
+        bars = read_price_snapshot(ROOT / "data/processed/prices_clean.csv")
+        date = pd.Timestamp("2025-11-30")
+        self.assertFalse(bars.date.eq(date).any())
+        tickers = bars.ticker.unique()
+        placeholders = pd.DataFrame({
+            "date": date, "ticker": tickers,
+            "adj_close": np.nan, "volume": np.nan,
+        })
+        expected = run(bars)
+        result = run(pd.concat([bars, placeholders], ignore_index=True))
+        self.assertEqual(len(result), 65)
+        pd.testing.assert_frame_equal(result, expected)
 
     def test_snapshot_regression(self):
         result = run(read_price_snapshot(ROOT / "data/processed/prices_clean.csv"))
